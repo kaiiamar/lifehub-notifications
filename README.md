@@ -17,6 +17,9 @@ Private Vercel functions for authenticated browser AI/push requests and QStash r
 | `CRON_SECRET` | Bearer secret required by the cron endpoint |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_EMAIL` | Web Push credentials |
 | `ANTHROPIC_API_KEY` | AI narrative and review generation |
+| `MCP_ISSUER` | Public HTTPS origin of this backend for the Claude connector (normally the same as `APP_URL`) |
+| `FIREBASE_WEB_CONFIG` | Public Firebase web config JSON used by the connector sign-in page (same values as the Life Hub frontend) |
+| `LIFEHUB_DEPOSIT_GOAL_ID` | Optional. Savings goal id reported as the house deposit; otherwise the first goal named "deposit" |
 
 The Telegram bot was removed in February 2026 (unused). Its `TELEGRAM_*`
 environment variables can be deleted from Vercel, its QStash schedules
@@ -34,6 +37,19 @@ Generate long independent random values for every `*_SECRET`; never commit them.
 - Cron endpoints fail closed when their secret is absent.
 - Mutable and AI endpoints enforce request-size and Redis-backed rate limits.
 
+## Claude connector (read-only MCP)
+`/mcp` is a stateless Streamable HTTP MCP server with three read-only tools:
+`get_finance_summary`, `get_savings_history` and `get_fitness_summary`. They read
+`users/{LIFEHUB_USER_ID}/domains/*` (never the legacy root `state`), skip
+tombstones, and return only numbers, dates and names.
+OAuth for Claude uses dynamic client registration (`/oauth/register`), PKCE S256
+(`/oauth/authorize`, `/oauth/token`) and the metadata documents under
+`/.well-known/`. Sign-in is the Life Hub Firebase email/password account and is
+bound to `LIFEHUB_FIREBASE_UID`. Only Claude's callback URLs are accepted. Codes
+last 60 seconds and are single use; access tokens last 1 hour and refresh tokens
+30 days with rotation. Redis stores only SHA-256 hashes. To cut off access, set
+the Redis key `mcp:revoke-before` to the current Unix time in milliseconds; every
+token issued before it is rejected on the next call.
 ## Deploy
 
 1. Configure all relevant variables in Vercel and redeploy.
