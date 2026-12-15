@@ -64,6 +64,16 @@ function buildServer(load) {
     const domains = await load(tools.FITNESS_DOMAINS);
     return json(tools.fitnessSummary(domains, { now: new Date() }));
   }));
+  server.registerTool('get_monthly_checkin', {
+    title: 'Life Hub monthly check-in',
+    description: 'The monthly check-in (Monthly Reset) for a month: side-income profit for the month and 2027 so far, house deposit added and total, debt paid, strength sessions (integer pence and counts), plus the four check-in answers, each at most 280 characters. Defaults to the latest month with a saved check-in.',
+    inputSchema: { month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() },
+    annotations: Object.assign({ title: 'Life Hub monthly check-in' }, READ_ONLY)
+  }, safely(async function (args) {
+    const domains = await load(tools.CHECKIN_DOMAINS);
+    const result = tools.monthlyCheckin(domains, args, { now: new Date(), depositGoalId: depositGoalId });
+    return result.error ? toolError(result.error) : json(result);
+  }));
   return server;
 }
 

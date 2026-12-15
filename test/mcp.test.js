@@ -180,7 +180,12 @@ function fixtureDomains() {
         alternatives: { '2027-01-27': { id: 'movement-alt__2027-01-27', type: 'Hike', durationMin: 120, note: 'with friends', replacedOccurrenceId: R3 + '2027-01-27__LOWER-A', resolution: 'replace' } },
         completions: { [R3 + '2027-01-25__UPPER-A']: { occurrenceId: R3 + '2027-01-25__UPPER-A', date: '2027-01-25' } } }
     }) },
-    { name: 'dailyCheckIns', doc: doc({ '2027-01-26': { plannedWorkoutCompleted: true, mood: 3 }, '2027-01-27': { steps: 9000, weight: 61 }, '2027-01-28': { steps: 8000 } }) }
+    { name: 'dailyCheckIns', doc: doc({ '2027-01-26': { plannedWorkoutCompleted: true, mood: 3 }, '2027-01-27': { steps: 9000, weight: 61 }, '2027-01-28': { steps: 8000 } }) },
+    { name: 'debtPayments', doc: doc([{ id: 'p1', debtId: 'debt1', date: '2027-01-28', amountPence: 5000, note: 'secret' }]) },
+    { name: 'reviews', doc: doc({ monthly: {
+      '2027-01': { version: 2, month: '2027-01', worked: 'A'.repeat(300), blocked: 'stuck\nline', change: 'focus', matters: 'help', mood: 4, weight: 60 },
+      '2026-12': { version: 2, month: '2026-12', worked: 'December win', blocked: '', change: 'rest', matters: 'calls' }
+    } }) }
   ]);
 }
 
@@ -257,7 +262,68 @@ test('tool output never contains free text or metrics fields', function () {
   });
 });
 
-test('MCP SDK serves the three read-only tools over Streamable HTTP', async function () {
+const CHECKIN_KEYS = ['debtPaidPence', 'depositAddedPence', 'depositTotalPence', 'helpEachOther', 'month', 'nextFocus', 'saved',
+  'sideIncomeProfitPence', 'sideIncomeProfitYearPence', 'strengthSessions', 'stuck', 'win'];
+
+test('monthly check-in defaults to the latest saved month and follows the app rules', function () {
+  const january = tools.monthlyCheckin(fixtureDomains(), {}, { now: NOW });
+  assert.deepEqual(Object.keys(january), ['month', 'saved', 'sideIncomeProfitPence', 'sideIncomeProfitYearPence', 'depositAddedPence',
+    'depositTotalPence', 'debtPaidPence', 'strengthSessions', 'win', 'stuck', 'nextFocus', 'helpEachOther']);
+  assert.deepEqual(Object.assign({}, january, { win: undefined }), {
+    month: '2027-01', saved: true, sideIncomeProfitPence: 17000, sideIncomeProfitYearPence: 17000,
+    depositAddedPence: 60000, depositTotalPence: 210000, debtPaidPence: 5000, strengthSessions: 3,
+    win: undefined, stuck: 'stuck line', nextFocus: 'focus', helpEachOther: 'help'
+  });
+  assert.equal(january.win, 'A'.repeat(280));
+  assert.equal(tools.fitnessSummary(fixtureDomains(), { now: NOW }).thisMonth.sessionsDone, january.strengthSessions);
+
+  const december = tools.monthlyCheckin(fixtureDomains(), { month: '2026-12' }, { now: NOW });
+  assert.deepEqual(december, {
+    month: '2026-12', saved: true, sideIncomeProfitPence: 99900, sideIncomeProfitYearPence: 99900,
+    depositAddedPence: 0, depositTotalPence: 152000, debtPaidPence: 0, strengthSessions: 0,
+    win: 'December win', stuck: '', nextFocus: 'rest', helpEachOther: 'calls'
+  });
+
+  const february = tools.monthlyCheckin(fixtureDomains(), { month: '2027-02' }, { now: NOW });
+  assert.equal(february.saved, false);
+  ['win', 'stuck', 'nextFocus', 'helpEachOther'].forEach(function (key) { assert.equal(february[key], null, key); });
+  assert.equal(february.sideIncomeProfitPence, 0);
+  assert.equal(february.sideIncomeProfitYearPence, 17000);
+  assert.equal(february.depositTotalPence, 210000);
+});
+
+test('monthly check-in default month, validation and caps', function () {
+  const onlyDecember = fixtureDomains();
+  delete onlyDecember.reviews.monthly['2027-01'];
+  assert.equal(tools.monthlyCheckin(onlyDecember, {}, { now: NOW }).month, '2026-12');
+  const unsaved = fixtureDomains();
+  delete unsaved.reviews;
+  const later = new Date('2027-03-05T09:00:00Z');
+  assert.equal(tools.monthlyCheckin(unsaved, {}, { now: later }).month, tools.londonDateKey(later).slice(0, 7));
+  assert.equal(tools.monthlyCheckin(unsaved, {}, { now: later }).saved, false);
+  const mismatched = fixtureDomains();
+  mismatched.reviews.monthly['2027-05'] = { version: 2, month: '2027-04', worked: 'x' };
+  mismatched.reviews.monthly['2027-06'] = { version: 1, month: '2027-06', worked: 'x' };
+  assert.equal(tools.monthlyCheckin(mismatched, {}, { now: NOW }).month, '2027-01');
+  ['2027-13', '2027-1', '2027-00', '27-01', 202701].forEach(function (month) {
+    assert.equal(tools.monthlyCheckin(fixtureDomains(), { month: month }, { now: NOW }).error, 'month must be YYYY-MM', String(month));
+  });
+  const capped = tools.monthlyCheckin(fixtureDomains(), {}, { now: NOW });
+  ['win', 'stuck', 'nextFocus', 'helpEachOther'].forEach(function (key) { assert.ok(capped[key].length <= 280, key); });
+});
+
+test('monthly check-in returns only the allowed keys and no other free text', function () {
+  const domains = fixtureDomains();
+  ['2027-01', '2026-12', '2027-02'].forEach(function (month) {
+    assert.deepEqual(Array.from(keysOf(tools.monthlyCheckin(domains, { month: month }, { now: NOW }), '')).sort(), CHECKIN_KEYS);
+  });
+  const text = JSON.stringify([tools.monthlyCheckin(domains, {}, { now: NOW }), tools.monthlyCheckin(domains, { month: '2026-12' }, { now: NOW })]);
+  ['note', 'secret', 'bonus', 'diary', 'friends', 'tired', 'weight', 'mood'].forEach(function (word) {
+    assert.equal(text.toLowerCase().includes(word), false, word);
+  });
+});
+
+test('MCP SDK serves the four read-only tools over Streamable HTTP', async function () {
   const clock = { now: Date.now() };
   const { redis, clientId } = await setupClient(clock);
   const code = await oauth.issueAuthCode(redis, { client_id: clientId, redirect_uri: CALLBACK, code_challenge: CHALLENGE, uid: 'kai-uid' }, clock.now);
@@ -293,7 +359,7 @@ test('MCP SDK serves the three read-only tools over Streamable HTTP', async func
     assert.equal(init.status, 200);
     assert.equal(init.body.result.serverInfo.name, 'life-hub');
     const listed = await rpc(2, 'tools/list', {});
-    assert.deepEqual(listed.body.result.tools.map(function (tool) { return tool.name; }).sort(), ['get_finance_summary', 'get_fitness_summary', 'get_savings_history']);
+    assert.deepEqual(listed.body.result.tools.map(function (tool) { return tool.name; }).sort(), ['get_finance_summary', 'get_fitness_summary', 'get_monthly_checkin', 'get_savings_history']);
     listed.body.result.tools.forEach(function (tool) {
       assert.equal(tool.annotations.readOnlyHint, true);
       assert.equal(tool.annotations.destructiveHint, false);
@@ -301,6 +367,8 @@ test('MCP SDK serves the three read-only tools over Streamable HTTP', async func
     });
     const called = await rpc(3, 'tools/call', { name: 'get_finance_summary', arguments: {} });
     assert.equal(JSON.parse(called.body.result.content[0].text).houseDeposit.currentPence, 210000);
+    const checkin = await rpc(4, 'tools/call', { name: 'get_monthly_checkin', arguments: { month: '2027-01' } });
+    assert.equal(JSON.parse(checkin.body.result.content[0].text).debtPaidPence, 5000);
     assert.deepEqual(limits[0], ['mcp', 60, 60]);
   } finally {
     server.close();

@@ -4,6 +4,7 @@ const { Redis } = require('@upstash/redis');
 const webpush = require('web-push');
 const { assertBodySize, requireServiceBearer } = require('../lib/security.js');
 const { eligibleOccurrence, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const tools = require('../lib/lifehub-tools.js');
 
 function validCallbackReminder(body) {
   if (!body || typeof body.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(body.id)) return false;
@@ -12,6 +13,22 @@ function validCallbackReminder(body) {
   if (body.endDate && !validDateKey(body.endDate)) return false;
   if (body.startDate && body.endDate && body.startDate > body.endDate) return false;
   return true;
+}
+
+// QStash schedule bodies are fixed, so the today-v2 text is built at send time
+// from the day's plan (with moves) and payday. Other reminders send as stored.
+async function reminderMessage(id, message, dateKey, load) {
+  if (id !== 'today-v2') return message;
+  let domains = {};
+  try { domains = (await load(['movementOverrides'])) || {}; } catch (error) {
+    console.error('Reminder plan load failed:', error.message);
+  }
+  return tools.todayPlanMessage(domains, dateKey);
+}
+
+function defaultLoad(names) {
+  const { getFirebaseApp } = require('../lib/firebase.js');
+  return tools.loadDomains(getFirebaseApp().firestore(), process.env.LIFEHUB_USER_ID || 'kai', names);
 }
 
 module.exports = async function handler(req, res) {
@@ -50,10 +67,11 @@ module.exports = async function handler(req, res) {
       return res.status(404).json({ error: 'No subscription found' });
     }
     const subscription = typeof subRaw === 'string' ? JSON.parse(subRaw) : subRaw;
+    const body = await reminderMessage(id, message, occurrence, defaultLoad);
     webpush.setVapidDetails(process.env.VAPID_EMAIL, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
     await webpush.sendNotification(subscription, JSON.stringify({
       title: (emoji || '') + ' ' + (label || 'Reminder'),
-      body: message || 'Time to check in!',
+      body: body || 'Time to check in!',
       icon: '/Life-Hub/icon-192.jpg',
       tag: id + ':' + occurrence
     }));
@@ -69,3 +87,4 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.validCallbackReminder = validCallbackReminder;
+module.exports.reminderMessage = reminderMessage;

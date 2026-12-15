@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { cronForSchedule, eligibleOccurrence } = require('../lib/reminder-schedule.js');
 const { scheduleIdFor, validateReminders } = require('../api/reminders.js');
-const { validCallbackReminder } = require('../api/send-one.js');
+const { reminderMessage, validCallbackReminder } = require('../api/send-one.js');
+const { paydayFor, todayPlanMessage } = require('../lib/lifehub-tools.js');
 
 const timeZone = 'Europe/London';
 const clientPayload = [
@@ -47,4 +48,32 @@ test('uses one stable QStash schedule id per user and reminder', function () {
   assert.equal(scheduleIdFor('user-a', 'aws-study'), scheduleIdFor('user-a', 'aws-study'));
   assert.notEqual(scheduleIdFor('user-a', 'aws-study'), scheduleIdFor('user-b', 'aws-study'));
   assert.match(scheduleIdFor('user-a', 'aws-study'), /^lifehub-[a-f0-9]{20}-aws-study$/);
+});
+
+test('today-v2 text follows the day plan, moves and payday', async function () {
+  const id = 'daily-basics-recurring-2026__R3__2027-01-04__UPPER-A';
+  const moved = { movementOverrides: { '2027-01-04': { version: 1, alternatives: {}, completions: {},
+    moves: { [id]: { occurrenceId: id, code: 'UPPER-A', fromDate: '2027-01-04', toDate: '2027-01-05' } } } } };
+  const texts = [
+    todayPlanMessage({}, '2027-01-04'),
+    todayPlanMessage({}, '2027-01-28'),
+    todayPlanMessage(moved, '2027-01-04'),
+    todayPlanMessage(moved, '2027-01-05'),
+    await reminderMessage('today-v2', 'x', '2027-01-04', async function () { throw new Error('offline'); }),
+    await reminderMessage('today-v2', 'x', '2027-01-04', async function () { return moved; }),
+    await reminderMessage('skincare-am', 'Morning skincare.', '2027-01-04')
+  ];
+  assert.deepEqual(texts, [
+    'Today: Upper A.',
+    'Today: Upper B. Payday today.',
+    'Today is open. Life Hub is ready when you are.',
+    'Today: Upper A.',
+    'Today: Upper A.',
+    'Today is open. Life Hub is ready when you are.',
+    'Morning skincare.'
+  ]);
+  assert.equal(paydayFor(2027, 1), '2027-02-26');
+  assert.equal(paydayFor(2027, 0), '2027-01-28');
+  assert.equal(paydayFor(2027, 7), '2027-08-27');
+  texts.forEach(function (text) { assert.doesNotMatch(text, /missed|behind|overdue|streak/i); });
 });

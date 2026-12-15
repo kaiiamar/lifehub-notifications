@@ -38,10 +38,12 @@ Generate long independent random values for every `*_SECRET`; never commit them.
 - Mutable and AI endpoints enforce request-size and Redis-backed rate limits.
 
 ## Claude connector (read-only MCP)
-`/mcp` is a stateless Streamable HTTP MCP server with three read-only tools:
-`get_finance_summary`, `get_savings_history` and `get_fitness_summary`. They read
-`users/{LIFEHUB_USER_ID}/domains/*` (never the legacy root `state`), skip
-tombstones, and return only numbers, dates and names.
+`/mcp` is a stateless Streamable HTTP MCP server with four read-only tools:
+`get_finance_summary`, `get_savings_history`, `get_fitness_summary` and
+`get_monthly_checkin`. They read `users/{LIFEHUB_USER_ID}/domains/*` (never the
+legacy root `state`), skip tombstones, and return only numbers, dates and names.
+`get_monthly_checkin` is the only tool that returns free text: the four monthly
+check-in answers, each at most 280 characters.
 OAuth for Claude uses dynamic client registration (`/oauth/register`), PKCE S256
 (`/oauth/authorize`, `/oauth/token`) and the metadata documents under
 `/.well-known/`. Sign-in is the Life Hub Firebase email/password account and is
