@@ -6,7 +6,7 @@ Private Vercel functions for authenticated browser AI/push requests and QStash r
 
 | Variable | Purpose |
 |---|---|
-| `APP_ORIGIN` | Exact frontend origin allowed by CORS, e.g. `https://example.github.io` |
+| `APP_ORIGIN` | Exact frontend origin(s) allowed by CORS, comma-separated, e.g. `https://example.github.io,https://example.vercel.app` |
 | `APP_URL` | This backend's HTTPS origin |
 | `FIREBASE_SERVICE_ACCOUNT` | Firebase Admin service-account JSON |
 | `LIFEHUB_FIREBASE_UID` | The only Firebase Authentication UID allowed to call browser APIs |
@@ -34,6 +34,7 @@ Generate long independent random values for every `*_SECRET`; never commit them.
 - Browser CORS is restricted to `APP_ORIGIN`; submitted user IDs are ignored.
 - QStash destinations require `QSTASH_CALLBACK_SECRET`.
 - Reminder schedules use the browser's validated IANA timezone. Stable per-user schedule IDs and Redis occurrence claims prevent duplicate delivery across repeated device setup.
+- Push subscriptions are stored per device endpoint in the Redis hash `subs:<uid>`; each reminder goes to every device and endpoints answering 404/410 are pruned. The pre-v95 key `sub:<uid>` is still read and mirrors the latest device. Retired reminder ids (`morning`, `aws-study`) are never scheduled or sent.
 - Cron endpoints fail closed when their secret is absent.
 - Mutable and AI endpoints enforce request-size and Redis-backed rate limits.
 

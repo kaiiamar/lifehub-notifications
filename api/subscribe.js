@@ -1,5 +1,6 @@
 const { Redis } = require('@upstash/redis');
 const { assertBodySize, enforceRateLimit, handleCors, requireFirebaseUser } = require('../lib/security.js');
+const { saveSubscription } = require('../lib/push-subscriptions.js');
 
 module.exports = async function handler(req, res) {
   if (!handleCors(req, res, ['POST', 'OPTIONS'])) return;
@@ -22,8 +23,8 @@ module.exports = async function handler(req, res) {
 
   try {
     const redis = new Redis({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
-    await redis.set('sub:' + user.uid, JSON.stringify({ endpoint: endpoint, keys: keys }));
-    return res.status(200).json({ ok: true });
+    const devices = await saveSubscription(redis, user.uid, { endpoint: endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+    return res.status(200).json({ ok: true, devices: devices });
   } catch (error) {
     console.error('Subscribe error:', error.message);
     return res.status(500).json({ error: 'Server error' });

@@ -3,7 +3,8 @@
 const { Redis } = require('@upstash/redis');
 const webpush = require('web-push');
 const { assertBodySize, requireServiceBearer } = require('../lib/security.js');
-const { eligibleOccurrence, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const { eligibleOccurrence, isRetiredReminder, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const { listSubscriptions, sendToAll } = require('../lib/push-subscriptions.js');
 const tools = require('../lib/lifehub-tools.js');
 
 function validCallbackReminder(body) {
@@ -40,6 +41,7 @@ module.exports = async function handler(req, res) {
   const expectedUid = process.env.LIFEHUB_FIREBASE_UID;
   if (!expectedUid) return res.status(503).json({ error: 'LIFEHUB_FIREBASE_UID is not configured' });
   if (userId !== expectedUid) return res.status(403).json({ error: 'Forbidden' });
+  if (isRetiredReminder(id)) return res.status(200).json({ ok: true, skipped: true, retired: true });
   if (!validCallbackReminder({ id, schedule, startDate, endDate, timeZone })) {
     return res.status(400).json({ error: 'Invalid reminder schedule' });
   }
@@ -61,27 +63,31 @@ module.exports = async function handler(req, res) {
     const result = await redis.set(dedupeKey, '1', { nx: true, ex: 35 * 24 * 60 * 60 });
     if (result === null) return res.status(200).json({ ok: true, deduplicated: true });
     claimed = true;
-    const subRaw = await redis.get('sub:' + userId);
-    if (!subRaw) {
+    const subscriptions = await listSubscriptions(redis, userId);
+    if (!subscriptions.length) {
       await redis.del(dedupeKey);
       return res.status(404).json({ error: 'No subscription found' });
     }
-    const subscription = typeof subRaw === 'string' ? JSON.parse(subRaw) : subRaw;
     const body = await reminderMessage(id, message, occurrence, defaultLoad);
     webpush.setVapidDetails(process.env.VAPID_EMAIL, process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
-    await webpush.sendNotification(subscription, JSON.stringify({
+    const delivery = await sendToAll(redis, userId, subscriptions, JSON.stringify({
       title: (emoji || '') + ' ' + (label || 'Reminder'),
       body: body || 'Time to check in!',
-      icon: '/Life-Hub/icon-192.jpg',
+      // Relative, so the service worker resolves it against its own scope on
+      // either frontend origin.
+      icon: 'icon-192.jpg',
       tag: id + ':' + occurrence
-    }));
-    return res.status(200).json({ ok: true });
+    }), function (subscription, payload) { return webpush.sendNotification(subscription, payload); });
+    // The claim stays once any device received it, so a retry never repeats it.
+    if (delivery.sent > 0) return res.status(200).json({ ok: true, sent: delivery.sent, pruned: delivery.pruned, failed: delivery.failed });
+    await redis.del(dedupeKey);
+    claimed = false;
+    return res.status(500).json({ error: 'Push failed' });
   } catch (error) {
     if (claimed) {
       try { await redis.del(dedupeKey); } catch (cleanupError) { console.error('Reminder dedupe cleanup failed:', cleanupError.message); }
     }
     console.error('Send-one error:', error.statusCode || error.message);
-    if (error.statusCode === 410 || error.statusCode === 404) await redis.del('sub:' + userId);
     return res.status(500).json({ error: 'Push failed' });
   }
 };

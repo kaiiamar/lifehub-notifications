@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { Redis } = require('@upstash/redis');
 const { Client } = require('@upstash/qstash');
 const { assertBodySize, enforceRateLimit, handleCors, requireFirebaseUser } = require('../lib/security.js');
-const { cronForSchedule, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const { cronForSchedule, isRetiredReminder, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
 
 function validateReminders(input, timeZone) {
   if (!validTimeZone(timeZone) || !Array.isArray(input) || input.length > 20) return null;
@@ -82,7 +82,7 @@ module.exports = async function handler(req, res) {
     let created = 0;
     const now = new Date();
     for (const reminder of reminders) {
-      if (!reminder.enabled) continue;
+      if (!reminder.enabled || isRetiredReminder(reminder.id)) continue;
       if (reminder.endDate && localParts(now, reminder.timeZone).dateKey > reminder.endDate) continue;
       await qstash.schedules.create({
         destination: baseUrl.replace(/\/$/, '') + '/api/send-one',
