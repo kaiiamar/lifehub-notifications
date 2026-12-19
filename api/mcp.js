@@ -40,7 +40,7 @@ function buildServer(load) {
   const depositGoalId = process.env.LIFEHUB_DEPOSIT_GOAL_ID || '';
   server.registerTool('get_finance_summary', {
     title: 'Life Hub finance summary',
-    description: 'House deposit progress, savings account balances, debt totals and 2027 side-income profit from Life Hub. Amounts are integer pence plus a display string.',
+    description: 'House deposit progress, savings account balances, debt totals and 2027 side-income profit from Life Hub. Also the next payday\'s planned lines (debt or savings name, amount, done or not), the projected debt-free payday, 0% end dates by debt name, and the Lifetime ISA amount paid in this tax year with the estimated 25% bonus. Amounts are integer pence plus a display string.',
     annotations: Object.assign({ title: 'Life Hub finance summary' }, READ_ONLY)
   }, safely(async function () {
     const domains = await load(tools.FINANCE_DOMAINS);

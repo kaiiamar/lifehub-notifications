@@ -147,7 +147,7 @@ function fixtureDomains() {
   return tools.domainsFromDocs([
     { name: 'savingsGoals', doc: doc([
       { id: 'saving-holiday', name: 'Holiday', currentPence: 5000, targetPence: 90000, note: 'private note' },
-      { id: 'saving-house', name: 'House Deposit', current: 1, currentPence: 210000, target: 2, targetPence: 750000, deadline: '2027-12-31', note: 'secret', icon: '🏠' }
+      { id: 'saving-house', name: 'House Deposit', current: 1, currentPence: 210000, target: 2, targetPence: 750000, deadline: '2027-12-31', note: 'secret', icon: '🏠', isLifetimeIsa: true }
     ]) },
     { name: 'savingsDeposits', doc: doc([
       { id: 'd1', goalId: 'saving-house', date: '2027-01-02', amount: 999, amountPence: 50000, note: 'bonus' },
@@ -156,7 +156,21 @@ function fixtureDomains() {
     ]) },
     { name: 'savingsWithdrawals', doc: doc([{ id: 'w1', goalId: 'saving-house', date: '2027-01-10', amountPence: 2000, note: 'oops' }]) },
     { name: 'accounts', doc: doc([{ id: 'a1', name: 'ISA', type: 'savings', balance: 1200.5, target: 5000, institution: 'Bank', note: 'n' }, { id: 'a2', name: 'Shares', type: 'investment', balance: 10 }]) },
-    { name: 'debts', doc: doc([{ id: 'debt1', name: 'Card', balance: 1, balancePence: 30000, startingBalancePence: 100000, note: 'n' }, { id: 'debt2', name: 'Loan', balance: 50 }]) },
+    { name: 'debts', doc: doc([{ id: 'debt1', name: 'Card', balance: 1, balancePence: 30000, startingBalancePence: 100000, note: 'n', promoEndsOn: '2027-08-19', promoNote: 'Villa secret' }, { id: 'debt2', name: 'Loan', balance: 50, promoEndsOn: '2027-05-27' }]) },
+    { name: 'paydayPlan', doc: doc([
+      { id: 'payday-feb', payday: '2027-02-26', items: [
+        { id: 'line-feb-1', kind: 'debt', refId: 'debt1', amountPence: 30000, recordId: null },
+        { id: 'line-feb-2', kind: 'debt', refId: 'debt2', amountPence: 2000, recordId: null }
+      ] },
+      { id: 'payday-dec', payday: '2026-12-24', availablePence: 126533, note: 'Early December pay', items: [
+        { id: 'line-dec-1', kind: 'debt', refId: 'debt1', amountPence: 99999, recordId: null }
+      ] },
+      { id: 'payday-jan', payday: '2027-01-28', items: [
+        { id: 'line-jan-1', kind: 'debt', refId: 'debt1', amountPence: 5000, recordId: 'p1' },
+        { id: 'line-jan-2', kind: 'saving', refId: 'saving-house', amountPence: 50000, recordId: null, note: 'private line note' },
+        { id: 'line-jan-3', kind: 'debt', refId: 'debt2', amountPence: 3000, recordId: null }
+      ] }
+    ]) },
     { name: 'income', doc: doc([
       { id: 'i1', name: 'Salary', amount: 2500, note: 'main job' },
       { id: 'i2', name: 'Etsy', amount: 120, stream: 'side', date: '2027-01-15', note: 'shop' },
@@ -242,11 +256,60 @@ test('savings history and fitness follow the app rules', function () {
   assert.equal(fitness.steps7dayAverage, 8500);
 });
 
+test('finance summary reports the next payday, debt-free payday, 0% end dates and Lifetime ISA', function () {
+  const summary = tools.financeSummary(fixtureDomains(), { now: NOW });
+  assert.deepEqual(summary.nextPayday, {
+    date: '2027-01-28',
+    totalPence: 58000,
+    leftToPlanPence: 268900 - 58000,
+    lines: [
+      { name: 'Card', kind: 'debt', amountPence: 5000, done: true },
+      { name: 'House Deposit', kind: 'saving', amountPence: 50000, done: false },
+      { name: 'Loan', kind: 'debt', amountPence: 3000, done: false }
+    ]
+  });
+  // The ticked January line is already in Card's balance; the past December line is not counted.
+  assert.equal(summary.debtFreeOn, '2027-02-26');
+  assert.deepEqual(summary.promoEnds, [{ name: 'Loan', date: '2027-05-27' }, { name: 'Card', date: '2027-08-19' }]);
+  // 2027-01-27 deposit 10000 minus 2027-01-10 withdrawal 2000; the deposit noted 'bonus' is left out.
+  assert.deepEqual(summary.lifetimeIsa, { taxYear: '2026/27', paidInPence: 8000, allowancePence: 400000, estimatedBonusPence: 2000 });
+  const after = tools.financeSummary(fixtureDomains(), { now: new Date('2027-02-27T09:00:00Z') });
+  assert.equal(after.nextPayday, null);
+  assert.equal(after.debtFreeOn, null);
+  const bare = tools.financeSummary(tools.domainsFromDocs([
+    { name: 'debts', doc: doc([{ id: 'debt1', name: 'Card', balancePence: 1000 }]) },
+    { name: 'savingsGoals', doc: doc([{ id: 'g', name: 'Holiday', currentPence: 0, targetPence: 100 }]) }
+  ]), { now: NOW });
+  assert.equal(bare.nextPayday, null);
+  assert.equal(bare.debtFreeOn, null);
+  assert.deepEqual(bare.promoEnds, []);
+  assert.equal(bare.lifetimeIsa, null);
+});
+test('Lifetime ISA tax year counts 5 April in the old year and 6 April in the new one', function () {
+  const domains = tools.domainsFromDocs([
+    { name: 'savingsGoals', doc: doc([{ id: 'lisa', name: 'House Deposit', currentPence: 28300, targetPence: 1500000, isLifetimeIsa: true }]) },
+    { name: 'savingsDeposits', doc: doc([
+      { id: 'a', goalId: 'lisa', date: '2026-04-05', amountPence: 10000, note: '' },
+      { id: 'b', goalId: 'lisa', date: '2026-04-06', amountPence: 400000, note: '' },
+      { id: 'c', goalId: 'lisa', date: '2026-05-01', amountPence: 100000, note: 'LISA bonus' }
+    ]) },
+    { name: 'savingsWithdrawals', doc: doc([{ id: 'w', goalId: 'lisa', date: '2026-06-01', amountPence: 50000, note: '' }]) }
+  ]);
+  assert.deepEqual(tools.financeSummary(domains, { now: new Date('2026-04-05T12:00:00Z') }).lifetimeIsa,
+    { taxYear: '2025/26', paidInPence: 10000, allowancePence: 400000, estimatedBonusPence: 2500 });
+  // 400000 paid in on 6 April minus the 50000 withdrawal in the same tax year; the bonus deposit is left out.
+  assert.deepEqual(tools.financeSummary(domains, { now: new Date('2026-04-06T12:00:00Z') }).lifetimeIsa,
+    { taxYear: '2026/27', paidInPence: 350000, allowancePence: 400000, estimatedBonusPence: 87500 });
+});
 test('tool output never contains free text or metrics fields', function () {
   const domains = fixtureDomains();
   assert.deepEqual(Array.from(keysOf(tools.financeSummary(domains, { now: NOW }), '')).sort(), [
-    'asOf', 'debt', 'debt.count', 'debt.totalBalancePence', 'debt.totalStartingPence',
+    'asOf', 'debt', 'debt.count', 'debt.totalBalancePence', 'debt.totalStartingPence', 'debtFreeOn',
     'houseDeposit', 'houseDeposit.currentPence', 'houseDeposit.deadline', 'houseDeposit.display', 'houseDeposit.name', 'houseDeposit.targetPence',
+    'lifetimeIsa', 'lifetimeIsa.allowancePence', 'lifetimeIsa.estimatedBonusPence', 'lifetimeIsa.paidInPence', 'lifetimeIsa.taxYear',
+    'nextPayday', 'nextPayday.date', 'nextPayday.leftToPlanPence', 'nextPayday.lines', 'nextPayday.lines.[]amountPence', 'nextPayday.lines.[]done',
+    'nextPayday.lines.[]kind', 'nextPayday.lines.[]name', 'nextPayday.totalPence',
+    'promoEnds', 'promoEnds.[]date', 'promoEnds.[]name',
     'savingsAccounts', 'savingsAccounts.[]balancePence', 'savingsAccounts.[]name', 'savingsAccounts.[]targetPence',
     'sideIncome2027', 'sideIncome2027.costsPence', 'sideIncome2027.display', 'sideIncome2027.incomePence', 'sideIncome2027.profitPence'
   ]);
@@ -257,8 +320,22 @@ test('tool output never contains free text or metrics fields', function () {
     'year2027', 'year2027.sessionsDone'
   ]);
   const text = JSON.stringify([tools.financeSummary(domains, { now: NOW }), tools.savingsHistory(domains, {}, { now: NOW }), tools.fitnessSummary(domains, { now: NOW })]);
-  ['note', 'secret', 'bonus', 'diary', 'friends', 'tired', 'weight', 'mood', 'missed', 'behind', 'overdue', 'streak'].forEach(function (word) {
+  // 'bonus' is checked on values only: the spec's estimatedBonusPence key contains it.
+  ['note', 'secret', 'diary', 'friends', 'tired', 'weight', 'mood', 'missed', 'behind', 'overdue', 'streak'].forEach(function (word) {
     assert.equal(text.toLowerCase().includes(word), false, word);
+  });
+  const summary = tools.financeSummary(domains, { now: NOW });
+  const values = [];
+  (function collect(value) {
+    if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === 'object') Object.keys(value).forEach(function (key) {
+      assert.equal(['id', 'refId', 'recordId', 'note', 'promoNote', 'goalId', 'debtId'].includes(key), false, key);
+      collect(value[key]);
+    });
+    else if (typeof value === 'string') values.push(value.toLowerCase());
+  })(summary);
+  ['bonus', 'private line note', 'villa secret', 'early december pay', 'debt1', 'saving-house', 'p1'].forEach(function (word) {
+    assert.equal(values.some(function (value) { return value.includes(word); }), false, word);
   });
 });
 
