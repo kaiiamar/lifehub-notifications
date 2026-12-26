@@ -239,6 +239,14 @@ test('side income only counts stream side entries in 2027', function () {
   assert.deepEqual(side, { incomePence: 20000, costsPence: 3000, profitPence: 17000, display: '£170 profit' });
 });
 
+test('side rows do not move the payday margin', function () {
+  const domains = fixtureDomains();
+  domains.income.push({ id: 'i5', name: 'Market stall', amount: 450, stream: 'side', date: '2026-11-02' });
+  domains.expenses.push({ id: 'e3', name: 'Stall fee', amount: 75, stream: 'side', date: '2026-11-02' });
+  const summary = tools.financeSummary(domains, { now: NOW });
+  assert.equal(summary.nextPayday.leftToPlanPence, 160000 - 58000);
+  assert.deepEqual(summary.sideIncome2027, { incomePence: 20000, costsPence: 3000, profitPence: 17000, display: '£170 profit' });
+});
 test('savings history and fitness follow the app rules', function () {
   const history = tools.savingsHistory(fixtureDomains(), {}, { now: NOW });
   assert.equal(history.points.length, 28);
@@ -247,6 +255,15 @@ test('savings history and fitness follow the app rules', function () {
   assert.deepEqual(history.points[27], { date: '2027-01-28', totalPence: 210000 });
   assert.equal(tools.savingsHistory(fixtureDomains(), { from: '2025-01-01', to: '2027-01-28' }, { now: NOW }).points.length, 400);
   assert.ok(tools.savingsHistory(fixtureDomains(), { from: '2027-02-30' }, { now: NOW }).error);
+  const before = tools.savingsHistory(fixtureDomains(), {}, { now: new Date('2026-12-26T12:00:00Z') });
+  assert.equal(before.error, undefined);
+  assert.equal(before.points.length, 360);
+  assert.equal(before.points[0].date, '2026-01-01');
+  assert.equal(before.points[359].date, '2026-12-26');
+  assert.equal(tools.savingsHistory(fixtureDomains(), { to: '2026-06-30' }, { now: NOW }).points[0].date, '2026-01-01');
+  const after = tools.savingsHistory(fixtureDomains(), {}, { now: new Date('2028-03-01T12:00:00Z') });
+  assert.equal(after.points.length, 400);
+  assert.equal(after.points[399].date, '2028-03-01');
 
   const fitness = tools.fitnessSummary(fixtureDomains(), { now: NOW });
   assert.deepEqual(fitness.thisWeek, { sessionsDone: 2, sessionsPlanned: 4, optionalDone: 1, walksDone: 0 });
@@ -261,7 +278,7 @@ test('finance summary reports the next payday, debt-free payday, 0% end dates an
   assert.deepEqual(summary.nextPayday, {
     date: '2027-01-28',
     totalPence: 58000,
-    leftToPlanPence: 268900 - 58000,
+    leftToPlanPence: 160000 - 58000, // main stream only: 2500 salary - 900 rent; side rows (120, 999, 30) are left out
     lines: [
       { name: 'Card', kind: 'debt', amountPence: 5000, done: true },
       { name: 'House Deposit', kind: 'saving', amountPence: 50000, done: false },

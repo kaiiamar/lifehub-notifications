@@ -48,7 +48,7 @@ function buildServer(load) {
   }));
   server.registerTool('get_savings_history', {
     title: 'Life Hub house deposit history',
-    description: 'Daily running total (integer pence) of the house deposit savings goal. Defaults to 2027-01-01 to today; at most 400 points.',
+    description: 'Daily running total (integer pence) of the house deposit savings goal. Defaults to 2027-01-01 (or 1 January of the end date\'s year, if earlier) to today; at most 400 points.',
     inputSchema: { from: DATE.optional(), to: DATE.optional() },
     annotations: Object.assign({ title: 'Life Hub house deposit history' }, READ_ONLY)
   }, safely(async function (args) {
