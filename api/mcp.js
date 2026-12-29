@@ -58,7 +58,7 @@ function buildServer(load) {
   }));
   server.registerTool('get_fitness_summary', {
     title: 'Life Hub fitness summary',
-    description: 'Workout counts from Life Hub: strength sessions this week (done and planned), optional sessions and walks this week, sessions this month and in 2027, the latest session, and the 7-day average step count.',
+    description: 'Workout counts from Life Hub: strength sessions this week (done and planned), optional sessions and walks this week, sessions this month and in 2027, the latest session, and the 7-day average step count (averaged over the days with steps saved only). recentDays lists today and the seven days before it, oldest first: steps (null when none were saved), the planned workout after any moves, and what was done.',
     annotations: Object.assign({ title: 'Life Hub fitness summary' }, READ_ONLY)
   }, safely(async function () {
     const domains = await load(tools.FITNESS_DOMAINS);

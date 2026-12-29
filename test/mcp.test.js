@@ -273,6 +273,34 @@ test('savings history and fitness follow the app rules', function () {
   assert.equal(fitness.steps7dayAverage, 8500);
 });
 
+test('recent days list steps, the plan after moves, and what was done', function () {
+  const monday = 'daily-basics-recurring-2026__R3__2027-01-04__UPPER-A';
+  const domains = tools.domainsFromDocs([
+    { name: 'dailyCheckIns', doc: doc({
+      '2027-01-03': { date: '2027-01-03', steps: 12000 },
+      '2027-01-06': { date: '2027-01-06', steps: 0, plannedWorkoutCompleted: true, calories: 1750 }
+    }) },
+    { name: 'movementOverrides', doc: doc({
+      '2027-01-04': { moves: { [monday]: { occurrenceId: monday, code: 'UPPER-A', fromDate: '2027-01-04', toDate: '2027-01-05' } }, completions: { [monday]: { date: '2027-01-05' } } }
+    }) }
+  ]);
+  const fitness = tools.fitnessSummary(domains, { now: new Date('2027-01-07T22:00:00Z') });
+  const days = {};
+  fitness.recentDays.forEach(function (day) { days[day.date] = day; });
+  assert.equal(fitness.recentDays.length, 8);
+  assert.equal(fitness.recentDays[0].date, '2026-12-31');
+  assert.equal(fitness.recentDays[7].date, '2027-01-07');
+  assert.equal(days['2027-01-03'].steps, 12000);
+  assert.deepEqual(days['2027-01-04'], { date: '2027-01-04', steps: null, planned: null, done: [] });
+  assert.equal(days['2027-01-05'].planned.name, 'Upper A');
+  assert.deepEqual(days['2027-01-05'].done, [{ name: 'Upper A', kind: 'strength' }]);
+  assert.deepEqual(days['2027-01-06'], {
+    date: '2027-01-06', steps: 0, planned: { name: 'Lower A', kind: 'strength', required: true }, done: [{ name: 'Lower A', kind: 'strength' }]
+  });
+  assert.deepEqual(days['2027-01-07'], { date: '2027-01-07', steps: null, planned: { name: 'Upper B', kind: 'strength', required: true }, done: [] });
+  assert.equal(JSON.stringify(fitness).includes('1750'), false);
+});
+
 test('finance summary reports the next payday, debt-free payday, 0% end dates and Lifetime ISA', function () {
   const summary = tools.financeSummary(fixtureDomains(), { now: NOW });
   assert.deepEqual(summary.nextPayday, {
@@ -332,7 +360,10 @@ test('tool output never contains free text or metrics fields', function () {
   ]);
   assert.deepEqual(Array.from(keysOf(tools.savingsHistory(domains, {}, { now: NOW }), '')).sort(), ['goalName', 'points', 'points.[]date', 'points.[]totalPence']);
   assert.deepEqual(Array.from(keysOf(tools.fitnessSummary(domains, { now: NOW }), '')).sort(), [
-    'asOf', 'lastSession', 'lastSession.date', 'lastSession.name', 'steps7dayAverage',
+    'asOf', 'lastSession', 'lastSession.date', 'lastSession.name',
+    'recentDays', 'recentDays.[]date', 'recentDays.[]done', 'recentDays.[]done.[]kind', 'recentDays.[]done.[]name',
+    'recentDays.[]planned', 'recentDays.[]planned.kind', 'recentDays.[]planned.name', 'recentDays.[]planned.required', 'recentDays.[]steps',
+    'steps7dayAverage',
     'thisMonth', 'thisMonth.sessionsDone', 'thisWeek', 'thisWeek.optionalDone', 'thisWeek.sessionsDone', 'thisWeek.sessionsPlanned', 'thisWeek.walksDone',
     'year2027', 'year2027.sessionsDone'
   ]);
