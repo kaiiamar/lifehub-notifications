@@ -89,14 +89,14 @@ function buildServer(load, healthStore) {
   }));
   server.registerTool('get_daily_health', {
     title: 'Life Hub daily health',
-    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight, water in ml and recorded workouts. Water is the saved Apple Health total, or the Life Hub water log on days without one; the two are never added together. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
+    description: 'Daily health figures from Life Hub: steps, calories burned and eaten, protein, weight, water in ml and completed workouts. Weight and workouts are what Kai logged in the app, or a saved figure on days without one. Water is the saved Apple Health total, or the app\'s water log on days without one. Sources are never added together. Oldest first, only days with something saved. null means there is nothing for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
     inputSchema: { from: DATE.optional(), to: DATE.optional() },
     annotations: Object.assign({ title: 'Life Hub daily health' }, READ_ONLY)
   }, safely(async function (args) {
     const range = health.readRange(args, new Date());
     if (range.error) return toolError(range.error);
-    const loaded = await Promise.all([healthStore.read(range.from, range.to), load(health.WATER_DOMAINS)]);
-    return json(health.shapeHistory(loaded[0], range, health.appWater(loaded[1], range)));
+    const loaded = await Promise.all([healthStore.read(range.from, range.to), load(health.APP_DOMAINS)]);
+    return json(health.shapeHistory(loaded[0], range, health.appDays(loaded[1], range)));
   }));
   server.registerTool('save_daily_health', {
     title: 'Save daily health to Life Hub',
