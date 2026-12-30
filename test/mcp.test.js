@@ -537,9 +537,9 @@ test('MCP SDK serves the read tools and one save tool over Streamable HTTP', asy
     const unknown = await rpc(6, 'tools/call', { name: 'save_daily_health', arguments: { days: [{ date: today, steps: 1, note: 'x' }] } });
     assert.ok(unknown.body.error || unknown.body.result.isError);
     const daily = JSON.parse((await rpc(7, 'tools/call', { name: 'get_daily_health', arguments: {} })).body.result.content[0].text);
-    assert.equal(daily.days.length, 1);
-    assert.equal(daily.days[0].steps, 7654);
-    assert.equal(daily.days[0].weightKg, 92.4);
+    const savedDay = daily.days.find(function (day) { return day.date === today; });
+    assert.equal(savedDay.steps, 7654);
+    assert.equal(savedDay.weightKg, 92.4);
     const fitnessText = (await rpc(8, 'tools/call', { name: 'get_fitness_summary', arguments: {} })).body.result.content[0].text;
     assert.equal(JSON.parse(fitnessText).recentDays[7].steps, 7654);
     assert.equal(/weight/i.test(fitnessText), false);
@@ -566,8 +566,8 @@ test('daily health merges by field, stays outside the app domains and reads back
   assert.deepEqual(range, { from: '2026-12-29', to: '2027-01-28' });
   assert.deepEqual(health.shapeHistory(await store.read(range.from, range.to), range), {
     from: '2026-12-29', to: '2027-01-28', savedAt: '2027-01-28T22:30:00.000Z', days: [
-      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, stepsSavedAt: '2027-01-28T09:00:00.000Z', workouts: null },
-      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, stepsSavedAt: '2027-01-28T21:40:00.000Z', workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
+      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, waterMl: null, stepsSavedAt: '2027-01-28T09:00:00.000Z', workouts: null },
+      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, waterMl: null, stepsSavedAt: '2027-01-28T21:40:00.000Z', workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
     ]
   });
 });
@@ -592,4 +592,24 @@ test('saved Apple Health steps win over typed steps, which stay the fallback', f
   assert.equal(steps['2027-01-26'], null);
   assert.equal(summary.steps7dayAverage, 10000);
   assert.equal(JSON.stringify(summary).includes('weight'), false);
+});
+
+test('app weight and workouts win, app water only fills gaps, and nothing is added together', function () {
+  const range = { from: '2027-01-25', to: '2027-01-28' };
+  const domains = fixtureDomains();
+  domains.water = { '2027-01-24': 4, '2027-01-26': 6, '2027-01-27': 4, '2027-01-28': 0, bad: 3 };
+  domains.waterSettings = { glassMl: 500 };
+  domains.metrics = { weight: [{ date: '2027-01-27', value: 93, note: 'private' }, { date: '2027-01-27', value: 92.5 }, { date: '2027-01-26', value: 'x' }], bodyFat: [{ date: '2027-01-27', value: 30 }] };
+  const history = health.shapeHistory([
+    { date: '2027-01-27', waterMl: 1800, weightKg: 99, workouts: [{ name: 'Watch workout' }] },
+    { date: '2027-01-28', steps: 5, weightKg: 92 }
+  ], range, health.appDays(domains, range));
+  assert.deepEqual(history.days.map(function (day) { return [day.date, day.waterMl, day.weightKg, day.workouts && day.workouts.map(function (w) { return w.name; })]; }), [
+    ['2027-01-25', null, null, ['Upper A']],
+    ['2027-01-26', 3000, null, ['Mobility + Pilates']],
+    ['2027-01-27', 1800, 92.5, ['Hike']],
+    ['2027-01-28', null, 92, null]
+  ]);
+  assert.equal(/private|friends|bodyFat/.test(JSON.stringify(history)), false);
+  assert.deepEqual(health.appDays({}, range), {});
 });

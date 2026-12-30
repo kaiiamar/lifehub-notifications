@@ -52,7 +52,9 @@ and `get_daily_health` reads them back. This data is deliberately outside
 `domains/*`, because the app stops syncing if it finds a domain it does not know.
 It is not shown in the app or included in the app's backups. In
 `get_fitness_summary`, saved Apple Health steps take priority over typed steps;
-weight is returned only by `get_daily_health`.
+weight and water are returned only by `get_daily_health`. It
+also reads the app's own log: weight and workouts logged in the app win over
+saved ones, and the app's water log fills days with no saved Apple Health total.
 
 OAuth for Claude uses dynamic client registration (`/oauth/register`), PKCE S256
 (`/oauth/authorize`, `/oauth/token`) and the metadata documents under
