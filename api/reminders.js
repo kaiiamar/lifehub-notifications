@@ -1,10 +1,10 @@
 'use strict';
 
-const crypto = require('crypto');
 const { Redis } = require('@upstash/redis');
 const { Client } = require('@upstash/qstash');
 const { assertBodySize, enforceRateLimit, handleCors, requireFirebaseUser } = require('../lib/security.js');
-const { cronForSchedule, isRetiredReminder, localParts, normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const { normalizeSchedule, validDateKey, validTimeZone } = require('../lib/reminder-schedule.js');
+const { scheduleIdFor, syncSchedules } = require('../lib/reminder-sync.js');
 
 function validateReminders(input, timeZone) {
   if (!validTimeZone(timeZone) || !Array.isArray(input) || input.length > 20) return null;
@@ -37,11 +37,6 @@ function validateReminders(input, timeZone) {
   return clean;
 }
 
-function scheduleIdFor(userId, reminderId) {
-  const owner = crypto.createHash('sha256').update(String(userId)).digest('hex').slice(0, 20);
-  return 'lifehub-' + owner + '-' + reminderId;
-}
-
 module.exports = async function handler(req, res) {
   if (!handleCors(req, res, ['GET', 'POST', 'OPTIONS'])) return;
   if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -65,52 +60,22 @@ module.exports = async function handler(req, res) {
   const callbackSecret = process.env.QSTASH_CALLBACK_SECRET;
   const baseUrl = process.env.APP_URL || (process.env.VERCEL_URL ? 'https://' + process.env.VERCEL_URL : '');
   if (!callbackSecret || !process.env.QSTASH_TOKEN || !baseUrl) {
+    console.error('Reminder scheduling is not configured. Missing:', [
+      !callbackSecret && 'QSTASH_CALLBACK_SECRET', !process.env.QSTASH_TOKEN && 'QSTASH_TOKEN', !baseUrl && 'APP_URL'
+    ].filter(Boolean).join(', '));
     return res.status(503).json({ error: 'Reminder scheduling is not configured' });
   }
 
   try {
     const qstash = new Client({ token: process.env.QSTASH_TOKEN });
-    const existing = await qstash.schedules.list();
-    for (const schedule of existing) {
-      if (!schedule.body) continue;
-      try {
-        const body = JSON.parse(schedule.body);
-        if (body.userId === user.uid) await qstash.schedules.delete(schedule.scheduleId);
-      } catch (error) { /* Ignore schedules owned by other integrations. */ }
-    }
-
-    let created = 0;
-    const now = new Date();
-    for (const reminder of reminders) {
-      if (!reminder.enabled || isRetiredReminder(reminder.id)) continue;
-      if (reminder.endDate && localParts(now, reminder.timeZone).dateKey > reminder.endDate) continue;
-      await qstash.schedules.create({
-        destination: baseUrl.replace(/\/$/, '') + '/api/send-one',
-        scheduleId: scheduleIdFor(user.uid, reminder.id),
-        cron: cronForSchedule(reminder.schedule, reminder.timeZone),
-        body: JSON.stringify({
-          userId: user.uid,
-          id: reminder.id,
-          label: reminder.label,
-          emoji: reminder.emoji,
-          message: reminder.message,
-          schedule: reminder.schedule,
-          startDate: reminder.startDate,
-          endDate: reminder.endDate,
-          timeZone: reminder.timeZone
-        }),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + callbackSecret
-        }
-      });
-      created++;
-    }
-
+    const result = await syncSchedules(qstash, {
+      userId: user.uid, reminders: reminders, baseUrl: baseUrl, callbackSecret: callbackSecret
+    });
+    if (result.removed) console.log('Removed old reminder schedules:', result.removed);
     await redis.set('reminders:' + user.uid, JSON.stringify(reminders));
-    return res.status(200).json({ ok: true, scheduled: created });
+    return res.status(200).json({ ok: true, scheduled: result.scheduled });
   } catch (error) {
-    console.error('Save reminders error:', error.message);
+    console.error('Save reminders error:', error.status || '', error.message);
     return res.status(500).json({ error: 'Server error' });
   }
 };

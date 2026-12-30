@@ -22,9 +22,8 @@ Private Vercel functions for authenticated browser AI/push requests and QStash r
 | `LIFEHUB_DEPOSIT_GOAL_ID` | Optional. Savings goal id reported as the house deposit; otherwise the first goal named "deposit" |
 
 The Telegram bot was removed in February 2026 (unused). Its `TELEGRAM_*`
-environment variables can be deleted from Vercel, its QStash schedules
-(bodies marked `__telegram: true`) removed in the Upstash console, and the
-bot webhook dropped via `https://api.telegram.org/bot<token>/deleteWebhook`.
+environment variables can be deleted from Vercel, and the bot webhook
+dropped via `https://api.telegram.org/bot<token>/deleteWebhook`.
 
 Generate long independent random values for every `*_SECRET`; never commit them.
 
@@ -34,6 +33,7 @@ Generate long independent random values for every `*_SECRET`; never commit them.
 - Browser CORS is restricted to `APP_ORIGIN`; submitted user IDs are ignored.
 - QStash destinations require `QSTASH_CALLBACK_SECRET`.
 - Reminder schedules use the browser's validated IANA timezone. Stable per-user schedule IDs and Redis occurrence claims prevent duplicate delivery across repeated device setup.
+- Each reminder sync deletes this backend's own leftover QStash schedules (Telegram prompts, old user IDs, reminders now off). The QStash free plan allows 10 schedules, so leftovers can block new reminders. Schedules of other projects are not touched.
 - Push subscriptions are stored per device endpoint in the Redis hash `subs:<uid>`; each reminder goes to every device and endpoints answering 404/410 are pruned. The pre-v95 key `sub:<uid>` is still read and mirrors the latest device. Retired reminder ids (`morning`, `aws-study`) are never scheduled or sent.
 - Cron endpoints fail closed when their secret is absent.
 - Mutable and AI endpoints enforce request-size and Redis-backed rate limits.
