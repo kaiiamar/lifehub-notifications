@@ -566,8 +566,8 @@ test('daily health merges by field, stays outside the app domains and reads back
   assert.deepEqual(range, { from: '2026-12-29', to: '2027-01-28' });
   assert.deepEqual(health.shapeHistory(await store.read(range.from, range.to), range), {
     from: '2026-12-29', to: '2027-01-28', savedAt: '2027-01-28T22:30:00.000Z', days: [
-      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, stepsSavedAt: '2027-01-28T09:00:00.000Z', workouts: null },
-      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, stepsSavedAt: '2027-01-28T21:40:00.000Z', workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
+      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, waterMl: null, stepsSavedAt: '2027-01-28T09:00:00.000Z', workouts: null },
+      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, waterMl: null, stepsSavedAt: '2027-01-28T21:40:00.000Z', workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
     ]
   });
 });
@@ -592,4 +592,14 @@ test('saved Apple Health steps win over typed steps, which stay the fallback', f
   assert.equal(steps['2027-01-26'], null);
   assert.equal(summary.steps7dayAverage, 10000);
   assert.equal(JSON.stringify(summary).includes('weight'), false);
+});
+
+test('water uses the saved total first, then the app log, and never adds them', function () {
+  const range = { from: '2027-01-25', to: '2027-01-28' };
+  const domains = { water: { '2027-01-24': 4, '2027-01-26': 6, '2027-01-27': 4, '2027-01-28': 0, bad: 3 }, waterSettings: { glassMl: 500 } };
+  assert.deepEqual(health.appWater(domains, range), { '2027-01-26': 3000, '2027-01-27': 2000 });
+  assert.deepEqual(health.appWater({ water: { '2027-01-26': 6 } }, range), { '2027-01-26': 1500 });
+  assert.deepEqual(health.appWater({}, range), {});
+  const days = health.shapeHistory([{ date: '2027-01-27', waterMl: 1800 }, { date: '2027-01-28', steps: 5 }], range, health.appWater(domains, range)).days;
+  assert.deepEqual(days.map(function (day) { return [day.date, day.waterMl]; }), [['2027-01-26', 3000], ['2027-01-27', 1800], ['2027-01-28', null]]);
 });

@@ -89,13 +89,14 @@ function buildServer(load, healthStore) {
   }));
   server.registerTool('get_daily_health', {
     title: 'Life Hub daily health',
-    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight and recorded workouts. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
+    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight, water in ml and recorded workouts. Water is the saved Apple Health total, or the Life Hub water log on days without one; the two are never added together. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
     inputSchema: { from: DATE.optional(), to: DATE.optional() },
     annotations: Object.assign({ title: 'Life Hub daily health' }, READ_ONLY)
   }, safely(async function (args) {
     const range = health.readRange(args, new Date());
     if (range.error) return toolError(range.error);
-    return json(health.shapeHistory(await healthStore.read(range.from, range.to), range));
+    const loaded = await Promise.all([healthStore.read(range.from, range.to), load(health.WATER_DOMAINS)]);
+    return json(health.shapeHistory(loaded[0], range, health.appWater(loaded[1], range)));
   }));
   server.registerTool('save_daily_health', {
     title: 'Save daily health to Life Hub',
@@ -108,6 +109,7 @@ function buildServer(load, healthStore) {
         caloriesEaten: healthNumber('caloriesEaten'),
         proteinG: healthNumber('proteinG'),
         weightKg: healthNumber('weightKg'),
+        waterMl: healthNumber('waterMl'),
         workouts: z.array(z.object({
           name: z.string().min(1).max(60),
           minutes: z.number().min(0).max(1440).optional(),
