@@ -38,13 +38,22 @@ Generate long independent random values for every `*_SECRET`; never commit them.
 - Cron endpoints fail closed when their secret is absent.
 - Mutable and AI endpoints enforce request-size and Redis-backed rate limits.
 
-## Claude connector (read-only MCP)
-`/mcp` is a stateless Streamable HTTP MCP server with four read-only tools:
+## Claude connector (MCP)
+`/mcp` is a stateless Streamable HTTP MCP server. Four tools read app data:
 `get_finance_summary`, `get_savings_history`, `get_fitness_summary` and
 `get_monthly_checkin`. They read `users/{LIFEHUB_USER_ID}/domains/*` (never the
 legacy root `state`), skip tombstones, and return only numbers, dates and names.
 `get_monthly_checkin` is the only tool that returns free text: the four monthly
 check-in answers, each at most 280 characters.
+
+`save_daily_health` is the only tool that writes. It merges steps, calories,
+protein, weight and workouts into `users/{LIFEHUB_USER_ID}/healthDays/{date}`,
+and `get_daily_health` reads them back. This data is deliberately outside
+`domains/*`, because the app stops syncing if it finds a domain it does not know.
+It is not shown in the app or included in the app's backups. In
+`get_fitness_summary`, saved Apple Health steps take priority over typed steps;
+weight is returned only by `get_daily_health`.
+
 OAuth for Claude uses dynamic client registration (`/oauth/register`), PKCE S256
 (`/oauth/authorize`, `/oauth/token`) and the metadata documents under
 `/.well-known/`. Sign-in is the Life Hub Firebase email/password account and is

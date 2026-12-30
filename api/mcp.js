@@ -1,5 +1,6 @@
 'use strict';
-// Read-only Life Hub MCP server (Streamable HTTP, stateless, JSON responses).
+// Life Hub MCP server (Streamable HTTP, stateless, JSON responses). Every tool
+// is read-only except save_daily_health, which writes only to healthDays.
 // Called server-to-server by Claude, so the browser CORS check is not used.
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
@@ -7,8 +8,10 @@ const { z } = require('zod');
 const { enforceRateLimit } = require('../lib/security.js');
 const { getRedis, hashToken, issuerOrigin, resourceMetadataUrl, verifyAccessToken } = require('../lib/oauth.js');
 const tools = require('../lib/lifehub-tools.js');
+const health = require('../lib/daily-health.js');
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const SAVE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 function json(value) {
@@ -28,14 +31,22 @@ function safely(run) {
   };
 }
 
-function domainLoader() {
+function firestoreDeps() {
   const { getFirebaseApp } = require('../lib/firebase.js');
   const db = getFirebaseApp().firestore();
   const userId = process.env.LIFEHUB_USER_ID || 'kai';
-  return function (names) { return tools.loadDomains(db, userId, names); };
+  return {
+    load: function (names) { return tools.loadDomains(db, userId, names); },
+    healthStore: health.healthStore(db, userId)
+  };
 }
 
-function buildServer(load) {
+function healthNumber(field) {
+  const limits = health.NUMBER_FIELDS[field];
+  return z.number().min(limits[0]).max(limits[1]).optional();
+}
+
+function buildServer(load, healthStore) {
   const server = new McpServer({ name: 'life-hub', version: '1.0.0' });
   const depositGoalId = process.env.LIFEHUB_DEPOSIT_GOAL_ID || '';
   server.registerTool('get_finance_summary', {
@@ -58,11 +69,13 @@ function buildServer(load) {
   }));
   server.registerTool('get_fitness_summary', {
     title: 'Life Hub fitness summary',
-    description: 'Workout counts from Life Hub: strength sessions this week (done and planned), optional sessions and walks this week, sessions this month and in 2027, the latest session, and the 7-day average step count (averaged over the days with steps saved only). recentDays lists today and the seven days before it, oldest first: steps (null when none were saved), the planned workout after any moves, and what was done.',
+    description: 'Workout counts from Life Hub: strength sessions this week (done and planned), optional sessions and walks this week, sessions this month and in 2027, the latest session, and the 7-day average step count (averaged over the days with steps saved only). recentDays lists today and the seven days before it, oldest first: steps (from Apple Health when saved, otherwise typed into Life Hub; null when neither), the planned workout after any moves, and what was done.',
     annotations: Object.assign({ title: 'Life Hub fitness summary' }, READ_ONLY)
   }, safely(async function () {
-    const domains = await load(tools.FITNESS_DOMAINS);
-    return json(tools.fitnessSummary(domains, { now: new Date() }));
+    const now = new Date();
+    const today = tools.londonDateKey(now);
+    const loaded = await Promise.all([load(tools.FITNESS_DOMAINS), healthStore.read(tools.addDays(today, -7), today)]);
+    return json(tools.fitnessSummary(loaded[0], { now: now, healthDays: loaded[1] }));
   }));
   server.registerTool('get_monthly_checkin', {
     title: 'Life Hub monthly check-in',
@@ -73,6 +86,42 @@ function buildServer(load) {
     const domains = await load(tools.CHECKIN_DOMAINS);
     const result = tools.monthlyCheckin(domains, args, { now: new Date(), depositGoalId: depositGoalId });
     return result.error ? toolError(result.error) : json(result);
+  }));
+  server.registerTool('get_daily_health', {
+    title: 'Life Hub daily health',
+    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight and recorded workouts. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
+    inputSchema: { from: DATE.optional(), to: DATE.optional() },
+    annotations: Object.assign({ title: 'Life Hub daily health' }, READ_ONLY)
+  }, safely(async function (args) {
+    const range = health.readRange(args, new Date());
+    if (range.error) return toolError(range.error);
+    return json(health.shapeHistory(await healthStore.read(range.from, range.to), range));
+  }));
+  server.registerTool('save_daily_health', {
+    title: 'Save daily health to Life Hub',
+    description: 'Saves daily health figures (up to 31 days a call) to Life Hub. Send only figures that were actually read or given by Kai, and leave out unknown ones: a figure left out keeps its saved value, and one that is sent replaces it. workouts replaces that day\'s whole list. Cannot delete anything or change other Life Hub data.',
+    inputSchema: {
+      days: z.array(z.object({
+        date: DATE,
+        steps: healthNumber('steps'),
+        caloriesBurned: healthNumber('caloriesBurned'),
+        caloriesEaten: healthNumber('caloriesEaten'),
+        proteinG: healthNumber('proteinG'),
+        weightKg: healthNumber('weightKg'),
+        workouts: z.array(z.object({
+          name: z.string().min(1).max(60),
+          minutes: z.number().min(0).max(1440).optional(),
+          calories: z.number().min(0).max(20000).optional()
+        }).strict()).max(health.MAX_WORKOUTS).optional()
+      }).strict()).min(1).max(health.MAX_SAVE_DAYS)
+    },
+    annotations: Object.assign({ title: 'Save daily health to Life Hub' }, SAVE)
+  }, safely(async function (args) {
+    const now = new Date();
+    const prepared = health.prepareDays(args.days, now);
+    if (prepared.error) return toolError(prepared.error);
+    await healthStore.save(prepared.days, now);
+    return json({ saved: prepared.days.map(function (day) { return day.date; }), savedAt: now.toISOString() });
   }));
   return server;
 }
@@ -115,7 +164,8 @@ async function handler(req, res, deps) {
   if (!body || typeof body !== 'object' || Buffer.isBuffer(body)) {
     return res.status(400).json({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null });
   }
-  const server = buildServer(deps.load || domainLoader());
+  const data = deps.load ? deps : firestoreDeps();
+  const server = buildServer(data.load, data.healthStore);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', function () {
     transport.close().catch(function () {});

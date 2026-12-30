@@ -105,7 +105,7 @@ function signInPage(res, firebase, params) {
     'document.getElementById("lh-password").value=""})})})();';
   return page(res, 200, nonce, firebase.authDomain,
     '<div class="lh-kicker">LIFE HUB</div><h1>Connect Life Hub to Claude</h1>' +
-    '<p>Claude will get read-only access to summaries of your savings, side income and workouts. It cannot change anything in Life Hub.</p>' +
+    '<p>Claude can read summaries of your savings, side income, workouts and daily health figures, and save daily health figures. It cannot change anything else in Life Hub.</p>' +
     '<form id="lh-signin" autocomplete="on"><label>Email<input id="lh-email" type="email" autocomplete="username" required></label>' +
     '<label>Password<input id="lh-password" type="password" autocomplete="current-password" required></label>' +
     '<button id="lh-submit" type="submit">Sign in with Life Hub</button><p id="lh-status" role="status" aria-live="polite"></p></form>' +
