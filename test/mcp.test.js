@@ -558,13 +558,16 @@ test('daily health merges by field, stays outside the app domains and reads back
   ], NOW).days, NOW);
   const later = new Date('2027-01-28T21:40:00Z');
   await store.save(health.prepareDays([{ date: '2027-01-28', steps: 8200, proteinG: 104.26, caloriesEaten: 1740 }], later).days, later);
+  // A food-only save leaves the steps and their save time alone.
+  await store.save(health.prepareDays([{ date: '2027-01-28', caloriesEaten: 1740 }], later).days, new Date('2027-01-28T22:30:00Z'));
+  await store.save(health.prepareDays([{ date: '2027-01-27', weightKg: 92.456 }], NOW).days, NOW);
   assert.deepEqual(Array.from(db.docs.keys()).sort(), ['users/kai/healthDays/2027-01-27', 'users/kai/healthDays/2027-01-28']);
   const range = health.readRange({}, NOW);
   assert.deepEqual(range, { from: '2026-12-29', to: '2027-01-28' });
   assert.deepEqual(health.shapeHistory(await store.read(range.from, range.to), range), {
-    from: '2026-12-29', to: '2027-01-28', savedAt: later.toISOString(), days: [
-      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, workouts: null },
-      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
+    from: '2026-12-29', to: '2027-01-28', savedAt: '2027-01-28T22:30:00.000Z', days: [
+      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, stepsSavedAt: '2027-01-28T09:00:00.000Z', workouts: null },
+      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, stepsSavedAt: '2027-01-28T21:40:00.000Z', workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
     ]
   });
 });

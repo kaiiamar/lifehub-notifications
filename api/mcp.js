@@ -89,7 +89,7 @@ function buildServer(load, healthStore) {
   }));
   server.registerTool('get_daily_health', {
     title: 'Life Hub daily health',
-    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight and recorded workouts. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. The latest day can be partial until it is saved again the next day. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
+    description: 'Daily health figures saved to Life Hub: steps, calories burned and eaten, protein, weight and recorded workouts. Oldest first, only days with something saved. null means nothing was saved for that figure, not zero. stepsSavedAt says when that day\'s steps were saved: steps saved on the same day are partial. savedAt is the latest save in the range. Defaults to the last 31 days; at most 366 days.',
     inputSchema: { from: DATE.optional(), to: DATE.optional() },
     annotations: Object.assign({ title: 'Life Hub daily health' }, READ_ONLY)
   }, safely(async function (args) {
