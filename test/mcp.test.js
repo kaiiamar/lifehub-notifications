@@ -9,6 +9,7 @@ process.env.LIFEHUB_FIREBASE_UID = 'kai-uid';
 
 const oauth = require('../lib/oauth.js');
 const tools = require('../lib/lifehub-tools.js');
+const health = require('../lib/daily-health.js');
 const mcp = require('../api/mcp.js');
 const register = require('../api/oauth/register.js');
 
@@ -30,6 +31,40 @@ function fakeRedis(clock) {
       sets.push({ key: key, options: options });
       store.set(key, { value: value, expiresAt: options && options.ex ? clock.now + options.ex * 1000 : null });
       return 'OK';
+    }
+  };
+}
+
+// Just enough Firestore for healthDays: merge writes in a batch and a date range query.
+function fakeFirestore() {
+  const docs = new Map();
+  function query(path, filters) {
+    return {
+      where(field, op, value) { return query(path, filters.concat([[field, op, value]])); },
+      async get() {
+        const rows = Array.from(docs.entries()).filter(function (entry) { return entry[0].startsWith(path + '/'); }).map(function (entry) { return entry[1]; });
+        return { docs: rows.filter(function (row) {
+          return filters.every(function (f) { return f[1] === '>=' ? row[f[0]] >= f[2] : row[f[0]] <= f[2]; });
+        }).map(function (row) { return { data: function () { return row; } }; }) };
+      }
+    };
+  }
+  function collection(path) {
+    return Object.assign(query(path, []), {
+      doc(id) { return { path: path + '/' + id, collection: function (name) { return collection(path + '/' + id + '/' + name); } }; }
+    });
+  }
+  return {
+    docs: docs,
+    collection: collection,
+    batch() {
+      const writes = [];
+      return {
+        set(ref, data, options) { writes.push([ref.path, data, options]); },
+        async commit() {
+          writes.forEach(function (w) { docs.set(w[0], w[2] && w[2].merge ? Object.assign({}, docs.get(w[0]), w[1]) : w[1]); });
+        }
+      };
     }
   };
 }
@@ -448,13 +483,14 @@ test('monthly check-in returns only the allowed keys and no other free text', fu
   });
 });
 
-test('MCP SDK serves the four read-only tools over Streamable HTTP', async function () {
+test('MCP SDK serves the read tools and one save tool over Streamable HTTP', async function () {
   const clock = { now: Date.now() };
   const { redis, clientId } = await setupClient(clock);
   const code = await oauth.issueAuthCode(redis, { client_id: clientId, redirect_uri: CALLBACK, code_challenge: CHALLENGE, uid: 'kai-uid' }, clock.now);
   const tokens = (await oauth.exchangeCode(redis, { code: code, client_id: clientId, redirect_uri: CALLBACK, code_verifier: CHALLENGE_VERIFIER }, clock.now)).tokens;
   const domains = fixtureDomains();
   const limits = [];
+  const store = health.healthStore(fakeFirestore(), 'kai');
   const server = http.createServer(function (req, res) {
     let raw = '';
     req.on('data', function (chunk) { raw += chunk; });
@@ -465,6 +501,7 @@ test('MCP SDK serves the four read-only tools over Streamable HTTP', async funct
       mcp.handler(req, res, {
         redis: redis,
         load: async function () { return domains; },
+        healthStore: store,
         rateLimit: async function (r, scope, subject, limit, windowSeconds) { limits.push([scope, limit, windowSeconds]); return true; }
       });
     });
@@ -484,9 +521,9 @@ test('MCP SDK serves the four read-only tools over Streamable HTTP', async funct
     assert.equal(init.status, 200);
     assert.equal(init.body.result.serverInfo.name, 'life-hub');
     const listed = await rpc(2, 'tools/list', {});
-    assert.deepEqual(listed.body.result.tools.map(function (tool) { return tool.name; }).sort(), ['get_finance_summary', 'get_fitness_summary', 'get_monthly_checkin', 'get_savings_history']);
+    assert.deepEqual(listed.body.result.tools.map(function (tool) { return tool.name; }).sort(), ['get_daily_health', 'get_finance_summary', 'get_fitness_summary', 'get_monthly_checkin', 'get_savings_history', 'save_daily_health']);
     listed.body.result.tools.forEach(function (tool) {
-      assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.readOnlyHint, tool.name !== 'save_daily_health', tool.name);
       assert.equal(tool.annotations.destructiveHint, false);
       assert.equal(tool.annotations.openWorldHint, false);
     });
@@ -494,8 +531,62 @@ test('MCP SDK serves the four read-only tools over Streamable HTTP', async funct
     assert.equal(JSON.parse(called.body.result.content[0].text).houseDeposit.currentPence, 210000);
     const checkin = await rpc(4, 'tools/call', { name: 'get_monthly_checkin', arguments: { month: '2027-01' } });
     assert.equal(JSON.parse(checkin.body.result.content[0].text).debtPaidPence, 5000);
+    const today = tools.londonDateKey(new Date());
+    const save = await rpc(5, 'tools/call', { name: 'save_daily_health', arguments: { days: [{ date: today, steps: 7654, weightKg: 92.4 }] } });
+    assert.deepEqual(JSON.parse(save.body.result.content[0].text).saved, [today]);
+    const unknown = await rpc(6, 'tools/call', { name: 'save_daily_health', arguments: { days: [{ date: today, steps: 1, note: 'x' }] } });
+    assert.ok(unknown.body.error || unknown.body.result.isError);
+    const daily = JSON.parse((await rpc(7, 'tools/call', { name: 'get_daily_health', arguments: {} })).body.result.content[0].text);
+    assert.equal(daily.days.length, 1);
+    assert.equal(daily.days[0].steps, 7654);
+    assert.equal(daily.days[0].weightKg, 92.4);
+    const fitnessText = (await rpc(8, 'tools/call', { name: 'get_fitness_summary', arguments: {} })).body.result.content[0].text;
+    assert.equal(JSON.parse(fitnessText).recentDays[7].steps, 7654);
+    assert.equal(/weight/i.test(fitnessText), false);
     assert.deepEqual(limits[0], ['mcp', 60, 60]);
   } finally {
     server.close();
   }
+});
+
+test('daily health merges by field, stays outside the app domains and reads back in order', async function () {
+  const db = fakeFirestore();
+  const store = health.healthStore(db, 'kai');
+  await store.save(health.prepareDays([
+    { date: '2027-01-28', steps: 4000, workouts: [{ name: 'Strength\ntraining', minutes: 50.4 }] },
+    { date: '2027-01-27', steps: 9100, weightKg: 92.456 }
+  ], NOW).days, NOW);
+  const later = new Date('2027-01-28T21:40:00Z');
+  await store.save(health.prepareDays([{ date: '2027-01-28', steps: 8200, proteinG: 104.26, caloriesEaten: 1740 }], later).days, later);
+  assert.deepEqual(Array.from(db.docs.keys()).sort(), ['users/kai/healthDays/2027-01-27', 'users/kai/healthDays/2027-01-28']);
+  const range = health.readRange({}, NOW);
+  assert.deepEqual(range, { from: '2026-12-29', to: '2027-01-28' });
+  assert.deepEqual(health.shapeHistory(await store.read(range.from, range.to), range), {
+    from: '2026-12-29', to: '2027-01-28', savedAt: later.toISOString(), days: [
+      { date: '2027-01-27', steps: 9100, caloriesBurned: null, caloriesEaten: null, proteinG: null, weightKg: 92.46, workouts: null },
+      { date: '2027-01-28', steps: 8200, caloriesBurned: null, caloriesEaten: 1740, proteinG: 104.3, weightKg: null, workouts: [{ name: 'Strength training', minutes: 50, calories: null }] }
+    ]
+  });
+});
+
+test('daily health rejects bad days and ranges', function () {
+  [
+    [], undefined, [{ date: '2027-02-30', steps: 1 }], [{ date: '2027-01-29', steps: 1 }], [{ date: '2025-12-31', steps: 1 }],
+    [{ date: '2027-01-28' }], [{ date: '2027-01-28', steps: -1 }], [{ date: '2027-01-28', weightKg: 9 }], [{ date: '2027-01-28', steps: null }],
+    [{ date: '2027-01-28', steps: 1 }, { date: '2027-01-28', steps: 2 }], [{ date: '2027-01-28', workouts: [{ name: ' ' }] }]
+  ].forEach(function (days) { assert.ok(health.prepareDays(days, NOW).error, JSON.stringify(days)); });
+  [{ from: '2027-13-01' }, { from: '2027-01-28', to: '2027-01-01' }, { from: '2025-01-01', to: '2027-01-01' }].forEach(function (args) {
+    assert.ok(health.readRange(args, NOW).error, JSON.stringify(args));
+  });
+});
+
+test('saved Apple Health steps win over typed steps, which stay the fallback', function () {
+  const summary = tools.fitnessSummary(fixtureDomains(), { now: NOW, healthDays: [{ date: '2027-01-27', steps: 12000, weightKg: 92 }, { date: '2027-01-26', weightKg: 92 }] });
+  const steps = {};
+  summary.recentDays.forEach(function (day) { steps[day.date] = day.steps; });
+  assert.equal(steps['2027-01-27'], 12000);
+  assert.equal(steps['2027-01-28'], 8000);
+  assert.equal(steps['2027-01-26'], null);
+  assert.equal(summary.steps7dayAverage, 10000);
+  assert.equal(JSON.stringify(summary).includes('weight'), false);
 });
