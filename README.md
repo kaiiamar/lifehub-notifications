@@ -50,7 +50,8 @@ check-in answers, each at most 280 characters.
 protein, weight and workouts into `users/{LIFEHUB_USER_ID}/healthDays/{date}`,
 and `get_daily_health` reads them back. This data is deliberately outside
 `domains/*`, because the app stops syncing if it finds a domain it does not know.
-It is not shown in the app or included in the app's backups. In
+`GET /api/health-days` gives the signed-in app the last 31 days of saved steps
+and water, and nothing else; the app copies them into its own log. In
 `get_fitness_summary`, saved Apple Health steps take priority over typed steps;
 weight and water are returned only by `get_daily_health`. It
 also reads the app's own log: weight and workouts logged in the app win over
