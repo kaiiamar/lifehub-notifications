@@ -32,14 +32,14 @@ stub(path.join(__dirname, '../lib/firebase.js'), { getFirebaseApp: function () {
     }
   };
 } });
-const handler = require('../api/health-days.js');
+const handler = require('../api/vapid-key.js');
 
 async function call(options) {
   const input = Object.assign({ method: 'GET', token: 'kai-uid', origin: 'https://app.example.test' }, options);
   const headers = { origin: input.origin };
   if (input.token) headers.authorization = 'Bearer ' + input.token;
   const res = { headers: {}, setHeader: function (k, v) { res.headers[k] = v; }, status: function (code) { res.code = code; return res; }, json: function (body) { res.body = body; return res; }, end: function () { return res; } };
-  await handler({ method: input.method, headers: headers }, res);
+  await handler({ method: input.method, headers: headers, query: input.query || { doc: 'health-days' } }, res);
   return res;
 }
 
@@ -77,4 +77,14 @@ test('a failed read gives no detail away', async function (t) {
   const res = await call();
   assert.equal(res.code, 500);
   assert.deepEqual(res.body, { error: 'Server error' });
+});
+
+test('the push key keeps working without sign-in, and the function count stays within the limit', async function () {
+  process.env.VAPID_PUBLIC_KEY = 'public-key';
+  const res = await call({ token: null, query: {} });
+  assert.deepEqual([res.code, res.body], [200, { publicKey: 'public-key' }]);
+  const rewrite = require('../vercel.json').rewrites.find(function (row) { return row.source === '/api/health-days'; });
+  assert.equal(rewrite.destination, '/api/vapid-key?doc=health-days');
+  const files = require('fs').readdirSync(path.join(__dirname, '../api'), { recursive: true }).filter(function (name) { return name.endsWith('.js'); });
+  assert.ok(files.length <= 12, files.length + ' functions');
 });
