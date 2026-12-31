@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/api/health-days", "destination": "/api/vapid-key?doc=health-days" },
     { "source": "/mcp", "destination": "/api/mcp" },
     { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth/wellknown?doc=resource" },
     { "source": "/.well-known/oauth-protected-resource/mcp", "destination": "/api/oauth/wellknown?doc=resource" },
